@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   Alert,
@@ -15,7 +15,8 @@ import {
 import { Bubble, GiftedChat, IMessage, disableMaintenanceNotice } from 'react-native-gifted-chat'
 import * as SecureStore from 'expo-secure-store'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
-import { deleteSession, getHistory, getSessions, Row, sendMessage } from './api'
+import { deleteSession, getHistory, getSessions, loadPipelineOptions, sendMessage, setSelectedPipelineId } from './api'
+import type { PipelineOption, Row } from './api'
 import DataView from './DataView'
 
 disableMaintenanceNotice()
@@ -45,6 +46,50 @@ export default function ChatScreen({ session, onLogout }: { session: Profile; on
   const [loadingSessions, setLoadingSessions] = useState(false)
   const [renameId, setRenameId] = useState<string | null>(null)
   const [renameText, setRenameText] = useState('')
+  const [pipelines, setPipelines] = useState<PipelineOption[]>([])
+  const [selectedPipeline, setSelectedPipeline] = useState<PipelineOption | null>(null)
+  const [activePipelineId, setActivePipelineId] = useState<string | null>(null)
+  const [pipelineLoading, setPipelineLoading] = useState(true)
+  const [pipelineError, setPipelineError] = useState<string | null>(null)
+  const [pipelinePickerOpen, setPipelinePickerOpen] = useState(false)
+
+  useEffect(() => {
+    let mounted = true
+    loadPipelineOptions().then(result => {
+      if (!mounted) return
+      setPipelines(result.options)
+      setSelectedPipeline(result.selected)
+      setActivePipelineId(result.activeId)
+    }).catch(error => {
+      if (!mounted) return
+      const message = errorText(error)
+      if (__DEV__) console.warn('[ZealPipeline] loading failed', message)
+      setPipelineError(message)
+    }).finally(() => {
+      if (mounted) setPipelineLoading(false)
+    })
+    return () => { mounted = false }
+  }, [])
+
+  const openPipelinePicker = () => {
+    if (pipelines.length) {
+      setPipelinePickerOpen(true)
+      return
+    }
+    const detail = pipelineError ? `\n\n${pipelineError}` : ''
+    Alert.alert('Pipelines unavailable', `Messages will continue using your default pipeline.${detail}`)
+  }
+
+  const choosePipeline = async (pipeline: PipelineOption) => {
+    try {
+      await setSelectedPipelineId(pipeline.id)
+      setSelectedPipeline(pipeline)
+      setActivePipelineId(pipeline.id)
+      setPipelinePickerOpen(false)
+    } catch (error) {
+      Alert.alert('Could not save pipeline', errorText(error))
+    }
+  }
 
   const onSend = useCallback(async (newMessages: Message[] = []) => {
     const current = chat.current
@@ -162,6 +207,16 @@ export default function ChatScreen({ session, onLogout }: { session: Profile; on
             <Text style={styles.brandMark}>✦</Text>
             <Text style={styles.title}>ZealChatBot</Text>
           </View>
+          <TouchableOpacity
+            style={styles.pipelineChip}
+            onPress={openPipelinePicker}
+            accessibilityLabel={`Select pipeline${selectedPipeline ? `, current ${selectedPipeline.name}` : ''}`}
+          >
+            <Text style={styles.pipelineLabel} numberOfLines={1}>
+              {selectedPipeline?.name ?? (pipelineLoading ? 'Loading…' : activePipelineId ? 'Pipeline' : 'Select pipeline')}
+            </Text>
+            <Text style={styles.pipelineChevron}>⌄</Text>
+          </TouchableOpacity>
         </View>
       </SafeAreaView>
 
@@ -293,6 +348,39 @@ export default function ChatScreen({ session, onLogout }: { session: Profile; on
         </View>
       </Modal>
 
+      <Modal visible={pipelinePickerOpen} transparent animationType="slide" onRequestClose={() => setPipelinePickerOpen(false)}>
+        <View style={styles.pipelineOverlay}>
+          <TouchableOpacity style={styles.pipelineScrim} activeOpacity={1} onPress={() => setPipelinePickerOpen(false)} />
+          <SafeAreaView style={styles.pipelineSheet} edges={['bottom']}>
+            <View style={styles.pipelineSheetHeader}>
+              <View>
+                <Text style={styles.pipelineSheetTitle}>Choose pipeline</Text>
+                <Text style={styles.pipelineSheetHint}>CRM answers will use this pipeline.</Text>
+              </View>
+              <TouchableOpacity style={styles.pipelineClose} onPress={() => setPipelinePickerOpen(false)} accessibilityLabel="Close pipeline selector">
+                <Text style={styles.pipelineCloseText}>×</Text>
+              </TouchableOpacity>
+            </View>
+            {pipelines.map(pipeline => (
+              <TouchableOpacity
+                key={pipeline.id}
+                style={[styles.pipelineOption, selectedPipeline?.id === pipeline.id && styles.pipelineOptionSelected]}
+                onPress={() => void choosePipeline(pipeline)}
+              >
+                <View style={styles.pipelineOptionText}>
+                  <Text numberOfLines={1} style={[styles.pipelineOptionName, selectedPipeline?.id === pipeline.id && styles.pipelineOptionNameSelected]}>
+                    {pipeline.name}
+                  </Text>
+                  {pipeline.isDefault && <Text style={styles.pipelineDefault}>Default</Text>}
+                </View>
+                {selectedPipeline?.id === pipeline.id && <Text style={styles.pipelineCheck}>✓</Text>}
+              </TouchableOpacity>
+            ))}
+            <Text style={styles.pipelineFootnote}>Your choice is saved on this device, like on web.</Text>
+          </SafeAreaView>
+        </View>
+      </Modal>
+
       <Modal visible={renameId !== null} transparent animationType="fade" onRequestClose={() => setRenameId(null)}>
         <View style={styles.renameOverlay}>
           <View style={styles.renameCard}>
@@ -334,6 +422,9 @@ const styles = StyleSheet.create({
   brand: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, marginLeft: 7 },
   brandMark: { color: '#b9c9ff', fontSize: 21 },
   title: { fontSize: 16, fontWeight: '700', color: '#fff' },
+  pipelineChip: { maxWidth: 142, minHeight: 34, paddingLeft: 10, paddingRight: 8, borderRadius: 11, backgroundColor: 'rgba(255,255,255,0.16)', flexDirection: 'row', alignItems: 'center', gap: 5 },
+  pipelineLabel: { flexShrink: 1, color: '#fff', fontSize: 11, fontWeight: '600' },
+  pipelineChevron: { color: '#dbe4ff', fontSize: 15, marginTop: -3 },
   chatArea: { flex: 1, backgroundColor: '#fff' },
   left: { backgroundColor: '#fff', borderWidth: 1, borderColor: '#edf0f5', borderBottomLeftRadius: 5, paddingHorizontal: 13, paddingVertical: 8 },
   right: { backgroundColor: '#285fe4', borderBottomRightRadius: 5, paddingHorizontal: 15, paddingVertical: 9 },
@@ -395,5 +486,21 @@ const styles = StyleSheet.create({
   profileName: { color: '#202b3b', fontWeight: '600', fontSize: 13 },
   profileAction: { color: '#8992a4', fontSize: 11, marginTop: 3 },
   settingsButton: { height: 40, width: 40, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#f1f3f8' },
-  settingsGlyph: { color: '#697387', fontSize: 20 }
+  settingsGlyph: { color: '#697387', fontSize: 20 },
+  pipelineOverlay: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(15,23,42,0.38)' },
+  pipelineScrim: { ...StyleSheet.absoluteFillObject },
+  pipelineSheet: { maxHeight: '72%', backgroundColor: '#fff', borderTopLeftRadius: 22, borderTopRightRadius: 22, paddingHorizontal: 19, paddingTop: 19 },
+  pipelineSheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 13, borderBottomWidth: 1, borderColor: '#edf0f5', marginBottom: 8 },
+  pipelineSheetTitle: { color: '#172033', fontSize: 18, fontWeight: '700' },
+  pipelineSheetHint: { color: '#7c8799', fontSize: 12, marginTop: 4 },
+  pipelineClose: { height: 34, width: 34, borderRadius: 10, backgroundColor: '#f1f3f8', alignItems: 'center', justifyContent: 'center' },
+  pipelineCloseText: { fontSize: 23, color: '#647084', lineHeight: 26 },
+  pipelineOption: { minHeight: 52, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 11, borderRadius: 12, marginTop: 4 },
+  pipelineOptionSelected: { backgroundColor: '#edf2ff' },
+  pipelineOptionText: { flex: 1 },
+  pipelineOptionName: { color: '#343d4d', fontSize: 14, fontWeight: '500' },
+  pipelineOptionNameSelected: { color: '#285edb', fontWeight: '700' },
+  pipelineDefault: { color: '#8791a2', fontSize: 11, marginTop: 2 },
+  pipelineCheck: { color: '#3658c8', fontSize: 18, fontWeight: '700', paddingHorizontal: 5 },
+  pipelineFootnote: { color: '#8992a4', fontSize: 11, lineHeight: 16, textAlign: 'center', marginTop: 12, marginBottom: 10 }
 })

@@ -107,12 +107,13 @@ export async function login(email: string, password: string): Promise<Session> {
   // Tenant and default pipeline come from the logged-in user, never from the app
   const tenant = String(user.tenantId ?? user.TenantId ?? user.tenant_id ?? '')
   const pipeline = String(user.defaultPipelineId ?? user.DefaultPipelineId ?? '')
+  await SecureStore.deleteItemAsync('zeal.selectedPipeline')
   const values = [accessToken, refreshToken, session.name, session.role, String(Date.now()), tenant, pipeline]
   await Promise.all(KEYS.map((k, i) => SecureStore.setItemAsync(k, values[i])))
   return session
 }
 
-const clear = () => Promise.all(KEYS.map(k => SecureStore.deleteItemAsync(k)))
+const clear = () => Promise.all([...KEYS, 'zeal.selectedPipeline'].map(k => SecureStore.deleteItemAsync(k)))
 
 export async function restore(): Promise<Session | null> {
   const [accessToken, refreshToken, name, role, savedAt] =
