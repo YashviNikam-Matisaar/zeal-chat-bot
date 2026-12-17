@@ -24,6 +24,7 @@
     "react-dom": "19.3.0",
     "react-native": "0.88.2",
     "react-native-gesture-handler": "~3.3.0",
+    "react-native-gifted-charts": "^1.4.83",
     "react-native-gifted-chat": "^3.6.0",
     "react-native-keyboard-controller": "1.22.7",
     "react-native-paper": "^5.15.5",
