@@ -1,26 +1,36 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useRef, useState } from 'react'
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native'
 import { GiftedChat, IMessage, disableMaintenanceNotice } from 'react-native-gifted-chat'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
+import { sendMessage } from './api'
 
 disableMaintenanceNotice()
 
 const zeal = { _id: 2, name: 'Zeal' }
+const botMessage = (text: string): IMessage =>
+  ({ _id: `${Date.now()}-${Math.random()}`, text, createdAt: new Date(), user: zeal })
 
 export default function ChatScreen({ onLogout }: { onLogout: () => void }) {
   const insets = useSafeAreaInsets()
-  const [messages, setMessages] = useState<IMessage[]>([
-    { _id: 1, text: 'Hi, I am Zeal. How can I help?', createdAt: new Date(), user: zeal },
-  ])
+  const sessionId = useRef<string | undefined>(undefined)
+  const [isTyping, setIsTyping] = useState(false)
+  const [messages, setMessages] = useState<IMessage[]>([botMessage('Hi, I am Zeal. How can I help?')])
 
-  const onSend = useCallback((newMessages: IMessage[] = []) => {
+  const onSend = useCallback(async (newMessages: IMessage[] = []) => {
     setMessages(previous => GiftedChat.append(previous, newMessages))
-    // Dummy reply. The Zeal backend call will go here.
-    setTimeout(() => {
-      setMessages(previous => GiftedChat.append(previous, [
-        { _id: Date.now(), text: `You said: ${newMessages[0].text}`, createdAt: new Date(), user: zeal },
-      ]))
-    }, 800)
+    setIsTyping(true)
+
+    let text: string
+    try {
+      const result = await sendMessage(newMessages[0].text, sessionId.current)
+      sessionId.current = result.sessionId
+      text = result.reply || 'No reply text found. Check the CHAT RESPONSE log.'
+    } catch (e) {
+      text = e instanceof Error ? e.message : 'Something went wrong.'
+    }
+
+    setMessages(previous => GiftedChat.append(previous, [botMessage(text)]))
+    setIsTyping(false)
   }, [])
 
   return (
@@ -31,8 +41,13 @@ export default function ChatScreen({ onLogout }: { onLogout: () => void }) {
           <Text style={styles.logout}>Logout</Text>
         </TouchableOpacity>
       </View>
-      <GiftedChat messages={messages} onSend={onSend} user={{ _id: 1 }}
-        keyboardAvoidingViewProps={{ keyboardVerticalOffset: insets.top + 56 }} />
+      <GiftedChat
+        messages={messages}
+        onSend={onSend}
+        isTyping={isTyping}
+        user={{ _id: 1 }}
+        keyboardAvoidingViewProps={{ keyboardVerticalOffset: insets.top + 56 }}
+      />
     </SafeAreaView>
   )
 }
