@@ -3,9 +3,9 @@ import * as SecureStore from 'expo-secure-store'
 // Same staging auth server as the main app
 const AUTH_URL = 'http://114.143.208.204:9097/api'
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000 // 7 days, as in the main app
-const KEYS = ['zeal.access', 'zeal.refresh', 'zeal.name', 'zeal.savedAt', 'zeal.tenant', 'zeal.pipeline'] as const
+const KEYS = ['zeal.access', 'zeal.refresh', 'zeal.name', 'zeal.role', 'zeal.savedAt', 'zeal.tenant', 'zeal.pipeline'] as const
 
-export type Session = { accessToken: string, refreshToken: string, name: string }
+export type Session = { accessToken: string, refreshToken: string, name: string, role: string }
 
 export class AuthError extends Error {}
 
@@ -27,6 +27,27 @@ function tokenRoles(token: string): unknown[] {
 
 // Same access rule as the web (useChatbotAccess)
 const PERMISSIONS = ['chatbot', 'chatbotaccess', 'zealai', 'aiassistant']
+
+function profileRole(user: any, token: string): string {
+  const values = [
+    ...tokenRoles(token),
+    ...['roles', 'roleNames', 'systemRoles', 'userTypes'].flatMap(k => {
+      const value = user?.[k]
+      return Array.isArray(value) ? value : value == null ? [] : [value]
+    }),
+  ]
+  const names = values.map(value => typeof value === 'string' ? value : String((value as any)?.name ?? (value as any)?.roleName ?? (value as any)?.title ?? '')).filter(Boolean)
+  const squashRole = (value: string) => squash(value)
+  if (user?.isAdmin === true || names.some(value => isAdmin(squashRole(value)))) return 'Admin'
+  if (names.some(value => /^(rm|reportingmanager)$/.test(squashRole(value)))) return 'Reporting Manager'
+  const direct = user?.role ?? user?.roleName ?? user?.userRole ?? user?.designation ?? user?.userType ?? user?.title
+  if (typeof direct === 'string' && direct.trim()) return direct.trim()
+  if (direct && typeof direct === 'object') {
+    const label = direct.name ?? direct.roleName ?? direct.title
+    if (typeof label === 'string' && label.trim()) return label.trim()
+  }
+  return names[0] || 'Team member'
+}
 
 function canUseChatbot(user: any, token: string) {
   const flags = [user?.canAccessChatbot, user?.hasChatbotAccess]
@@ -82,11 +103,11 @@ export async function login(email: string, password: string): Promise<Session> {
     throw new AuthError('You do not have chatbot access')
   }
 
-  const session = { accessToken, refreshToken, name: user.fullName || email }
+  const session = { accessToken, refreshToken, name: user.fullName || email, role: profileRole(user, accessToken) }
   // Tenant and default pipeline come from the logged-in user, never from the app
   const tenant = String(user.tenantId ?? user.TenantId ?? user.tenant_id ?? '')
   const pipeline = String(user.defaultPipelineId ?? user.DefaultPipelineId ?? '')
-  const values = [accessToken, refreshToken, session.name, String(Date.now()), tenant, pipeline]
+  const values = [accessToken, refreshToken, session.name, session.role, String(Date.now()), tenant, pipeline]
   await Promise.all(KEYS.map((k, i) => SecureStore.setItemAsync(k, values[i])))
   return session
 }
@@ -94,13 +115,13 @@ export async function login(email: string, password: string): Promise<Session> {
 const clear = () => Promise.all(KEYS.map(k => SecureStore.deleteItemAsync(k)))
 
 export async function restore(): Promise<Session | null> {
-  const [accessToken, refreshToken, name, savedAt] =
+  const [accessToken, refreshToken, name, role, savedAt] =
     await Promise.all(KEYS.map(k => SecureStore.getItemAsync(k)))
   if (!accessToken || Date.now() - Number(savedAt) > MAX_AGE) {
     await clear()
     return null
   }
-  return { accessToken, refreshToken: refreshToken ?? '', name: name ?? '' }
+  return { accessToken, refreshToken: refreshToken ?? '', name: name ?? '', role: role ?? profileRole({}, accessToken) }
 }
 
 export async function logout(session: Session) {

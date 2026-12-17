@@ -16,5 +16,5 @@ export default function Root() {
     return <View style={{ flex: 1, justifyContent: 'center' }}><ActivityIndicator color="#596AF0" /></View>
   if (!session) return <LoginScreen onLogin={setSession} />
 
-  return <ChatScreen onLogout={() => logout(session).finally(() => setSession(null))} />
+  return <ChatScreen session={session} onLogout={() => logout(session).finally(() => setSession(null))} />
 }

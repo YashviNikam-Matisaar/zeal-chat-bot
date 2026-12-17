@@ -102,9 +102,12 @@ export default function DataView({ rows }: { rows: Row[] }) {
   const { width } = useWindowDimensions()
   const [open, setOpen] = useState(false)
 
+  const cardWidth = Math.min(Math.max(width - 72, 240), 560)
+  const chartWidth = Math.min(Math.max(width - 92, 220), 540)
+
   return (
-    <View style={{ width: width - 90, padding: 10 }}>
-      <Content rows={rows} width={width - 110} limit={8} />
+    <View style={{ width: cardWidth, padding: 10 }}>
+      <Content rows={rows} width={chartWidth} limit={8} />
       <TouchableOpacity onPress={() => setOpen(true)}><Text style={styles.tabOn}>Expand</Text></TouchableOpacity>
       <Modal visible={open} animationType="slide" onRequestClose={() => setOpen(false)}>
         <SafeAreaView style={{ flex: 1, padding: 16, backgroundColor: '#fff' }}>
