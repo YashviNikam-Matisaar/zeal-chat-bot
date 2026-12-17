@@ -1,0 +1,98 @@
+import * as SecureStore from 'expo-secure-store'
+
+// Same staging auth server as the main app
+const AUTH_URL = 'http://114.143.208.204:9097/api'
+const MAX_AGE = 7 * 24 * 60 * 60 * 1000 // 7 days, as in the main app
+const KEYS = ['zeal.access', 'zeal.refresh', 'zeal.name', 'zeal.savedAt'] as const
+
+export type Session = { accessToken: string, refreshToken: string, name: string }
+
+export class AuthError extends Error {}
+
+const squash = (v: unknown) => String(v ?? '').toLowerCase().replace(/[^a-z0-9]/g, '')
+const isAdmin = (r: string) => ['admin', 'administrator', 'tenantadmin'].includes(r)
+const isOtherStaff = (r: string) => /^(rm|manager|reportingmanagers?|counsel+[oe]rs?)$/.test(r)
+
+function tokenRoles(token: string): unknown[] {
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const payload = JSON.parse(atob(part + '='.repeat((4 - part.length % 4) % 4)))
+    return Object.entries(payload)
+      .filter(([k]) => /(^|\/)roles?$/i.test(k))
+      .flatMap(([, v]) => v)
+  } catch {
+    return []
+  }
+}
+
+// As in the main app, the token's role wins over the login response.
+// Unlike the main app, an unknown role gets no access.
+function canUseChatbot(user: any, token: string) {
+  const known = (list: unknown[]) => list.map(squash).filter(r => isAdmin(r) || isOtherStaff(r))
+  let roles = known(tokenRoles(token))
+  if (!roles.length)
+    roles = known(['roles', 'roleNames', 'systemRoles', 'userTypes'].flatMap(k => user?.[k] ?? []))
+  return roles.some(isAdmin)
+}
+
+async function post(path: string, body: object, token?: string) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 15000)
+  try {
+    return await fetch(`${AUTH_URL}${path}`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Client': 'mobile',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    })
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+const revoke = (refreshToken: string, accessToken: string) =>
+  post('/Auth/logout', { refreshToken, RefreshToken: refreshToken }, accessToken).catch(() => {})
+
+export async function login(email: string, password: string): Promise<Session> {
+  const response = await post('/Auth/login', { username: email, password })
+    .catch(() => { throw new AuthError('Unable to connect. Please try again.') })
+  const body: any = await response.json().catch(() => null)
+  if (response.status === 401) throw new AuthError('Invalid username or password.')
+
+  const user = body?.data ?? body
+  const accessToken: string = user?.accessToken ?? user?.token
+  const refreshToken: string = user?.refreshToken ?? ''
+  if (!response.ok || !accessToken)
+    throw new AuthError(body?.message || 'Login failed. Please try again.')
+
+  if (!canUseChatbot(user, accessToken)) {
+    void revoke(refreshToken, accessToken)
+    throw new AuthError('Chatbot access is only for admins')
+  }
+
+  const session = { accessToken, refreshToken, name: user.fullName || email }
+  const values = [accessToken, refreshToken, session.name, String(Date.now())]
+  await Promise.all(KEYS.map((k, i) => SecureStore.setItemAsync(k, values[i])))
+  return session
+}
+
+const clear = () => Promise.all(KEYS.map(k => SecureStore.deleteItemAsync(k)))
+
+export async function restore(): Promise<Session | null> {
+  const [accessToken, refreshToken, name, savedAt] =
+    await Promise.all(KEYS.map(k => SecureStore.getItemAsync(k)))
+  if (!accessToken || Date.now() - Number(savedAt) > MAX_AGE) {
+    await clear()
+    return null
+  }
+  return { accessToken, refreshToken: refreshToken ?? '', name: name ?? '' }
+}
+
+export async function logout(session: Session) {
+  await clear()
+  void revoke(session.refreshToken, session.accessToken)
+}
