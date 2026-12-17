@@ -2,20 +2,30 @@ import * as SecureStore from 'expo-secure-store'
 
 const CHAT_URL = 'http://114.143.208.204:9095/api'
 
-async function request(path: string, options: RequestInit = {}) {
-  // Token saved by auth.ts at login
-  const token = await SecureStore.getItemAsync('zeal.access')
+// Numbers stay numbers, as on the web
+const asId = (v: string) => (Number(v) > 0 ? Number(v) : v)
+
+async function request(path: string, body?: object) {
+  const [token, tenant, pipeline] = await Promise.all(
+    ['zeal.access', 'zeal.tenant', 'zeal.pipeline'].map(k => SecureStore.getItemAsync(k)))
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 60000)
 
   try {
     const response = await fetch(`${CHAT_URL}${path}`, {
-      ...options,
+      method: body ? 'POST' : 'GET',
       headers: {
         'Content-Type': 'application/json',
         'X-Client': 'mobile',
         Authorization: `Bearer ${token}`,
+        ...(tenant ? { 'X-Tenant-Id': tenant } : {}),
+        ...(pipeline ? { 'X-Pipeline-Id': pipeline } : {}),
       },
+      body: body && JSON.stringify({
+        ...body,
+        ...(tenant ? { tenant_id: asId(tenant) } : {}),
+        ...(pipeline ? { pipeline_id: asId(pipeline) } : {}),
+      }),
       signal: controller.signal,
     })
 
@@ -30,11 +40,7 @@ async function request(path: string, options: RequestInit = {}) {
 }
 
 export async function sendMessage(message: string, sessionId?: string) {
-  const body: any = await request('/chat/send', {
-    method: 'POST',
-    body: JSON.stringify({ message, session_id: sessionId }),
-  })
-
+  const body: any = await request('/chat/send', { message, session_id: sessionId })
   return {
     reply: String(body?.reply ?? ''),
     sessionId: (body?.session_id ?? sessionId) as string | undefined,

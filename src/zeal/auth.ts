@@ -3,7 +3,7 @@ import * as SecureStore from 'expo-secure-store'
 // Same staging auth server as the main app
 const AUTH_URL = 'http://114.143.208.204:9097/api'
 const MAX_AGE = 7 * 24 * 60 * 60 * 1000 // 7 days, as in the main app
-const KEYS = ['zeal.access', 'zeal.refresh', 'zeal.name', 'zeal.savedAt'] as const
+const KEYS = ['zeal.access', 'zeal.refresh', 'zeal.name', 'zeal.savedAt', 'zeal.tenant', 'zeal.pipeline'] as const
 
 export type Session = { accessToken: string, refreshToken: string, name: string }
 
@@ -25,9 +25,17 @@ function tokenRoles(token: string): unknown[] {
   }
 }
 
-// As in the main app, the token's role wins over the login response.
-// Unlike the main app, an unknown role gets no access.
+// Same access rule as the web (useChatbotAccess)
+const PERMISSIONS = ['chatbot', 'chatbotaccess', 'zealai', 'aiassistant']
+
 function canUseChatbot(user: any, token: string) {
+  const flags = [user?.canAccessChatbot, user?.hasChatbotAccess]
+  if (flags.includes(true)) return true
+  if (flags.includes(false)) return false
+  if (user?.isSupportTeam === true || user?.isAdmin === true) return true
+  if ([user?.permissions ?? []].flat().some(p => PERMISSIONS.includes(squash(p)))) return true
+
+  // As in the main app, the token's role wins over the login response
   const known = (list: unknown[]) => list.map(squash).filter(r => isAdmin(r) || isOtherStaff(r))
   let roles = known(tokenRoles(token))
   if (!roles.length)
@@ -71,11 +79,14 @@ export async function login(email: string, password: string): Promise<Session> {
 
   if (!canUseChatbot(user, accessToken)) {
     void revoke(refreshToken, accessToken)
-    throw new AuthError('Chatbot access is only for admins')
+    throw new AuthError('You do not have chatbot access')
   }
 
   const session = { accessToken, refreshToken, name: user.fullName || email }
-  const values = [accessToken, refreshToken, session.name, String(Date.now())]
+  // Tenant and default pipeline come from the logged-in user, never from the app
+  const tenant = String(user.tenantId ?? user.TenantId ?? user.tenant_id ?? '')
+  const pipeline = String(user.defaultPipelineId ?? user.DefaultPipelineId ?? '')
+  const values = [accessToken, refreshToken, session.name, String(Date.now()), tenant, pipeline]
   await Promise.all(KEYS.map((k, i) => SecureStore.setItemAsync(k, values[i])))
   return session
 }
