@@ -9,16 +9,29 @@ const pretty = (k: string) => k.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpp
 const show = (v: unknown) => typeof v === 'number' ? v.toLocaleString('en-IN') : String(v ?? '-')
 const isNumber = (v: unknown) => v !== null && v !== '' && typeof v !== 'boolean' && !isNaN(Number(v))
 
+const shorten = (label: string, n = 8) => {
+  const date = label.match(/^\d{4}-(\d{2})-(\d{2})/)
+  const text = date ? `${date[2]}/${date[1]}` : label
+  return text.length > n ? `${text.slice(0, n - 1)}…` : text
+}
+
 function Chart({ type, points, width }: { type: string, points: { label: string, value: number }[], width: number }) {
-  if (type === 'bar') {
-    const max = Math.max(...points.map(p => p.value), 1)
-    return <>{points.map((p, i) => (
-      <View key={i} style={{ marginBottom: 8 }}>
-        <Text style={styles.small}>{p.label}: {show(p.value)}</Text>
-        <View style={[styles.bar, { width: `${Math.max(p.value / max * 100, 1)}%` }]} />
-      </View>
-    ))}</>
-  }
+  const total = points.reduce((sum, p) => sum + p.value, 0) || 1
+
+  if (type === 'bar')
+    return (
+      <>
+        {points.map((p, i) => (
+          <View key={i} style={{ marginBottom: 10 }}>
+            <View style={styles.legendRow}>
+              <Text style={[styles.small, { flex: 1 }]} numberOfLines={1}>{p.label}</Text>
+              <Text style={styles.value}>{show(p.value)}</Text>
+            </View>
+            <View style={styles.track}><View style={[styles.bar, { width: `${Math.max(p.value / Math.max(...points.map(x => x.value), 1) * 100, 2)}%` }]} /></View>
+          </View>
+        ))}
+      </>
+    )
 
   if (type === 'pie') {
     const sorted = [...points].sort((a, b) => b.value - a.value)
@@ -26,19 +39,52 @@ function Chart({ type, points, width }: { type: string, points: { label: string,
     const slices = [...sorted.slice(0, 5), ...(sorted.length > 5 ? [{ label: 'Others', value: others }] : [])]
     return (
       <View style={{ alignItems: 'center' }}>
-        <PieChart data={slices.map((p, i) => ({ value: p.value, color: COLORS[i] }))} radius={Math.min(width / 3, 110)} />
-        {slices.map((p, i) => (
-          <Text key={i} style={[styles.small, { alignSelf: 'flex-start' }]}>
-            <Text style={{ color: COLORS[i] }}>● </Text>{p.label}: {show(p.value)}
-          </Text>
-        ))}
+        <PieChart
+          donut
+          data={slices.map((p, i) => ({ value: p.value, color: COLORS[i] }))}
+          radius={Math.min(width / 3.2, 90)}
+          innerRadius={Math.min(width / 5.5, 52)}
+          centerLabelComponent={() => <Text style={styles.big}>{show(total)}</Text>}
+        />
+        <View style={{ alignSelf: 'stretch', marginTop: 12 }}>
+          {slices.map((p, i) => (
+            <View key={i} style={styles.legendRow}>
+              <View style={[styles.dot, { backgroundColor: COLORS[i] }]} />
+              <Text style={[styles.small, { flex: 1 }]} numberOfLines={1}>{p.label}</Text>
+              <Text style={styles.value}>{show(p.value)} · {Math.round(p.value / total * 100)}%</Text>
+            </View>
+          ))}
+        </View>
       </View>
     )
   }
 
-  return <LineChart areaChart={type === 'area'} data={points} width={width - 50} spacing={56} color="#2563eb"
-    dataPointsColor="#2563eb" startFillColor="#2563eb" startOpacity={0.3} endOpacity={0.05}
-    xAxisLabelTextStyle={styles.axis} yAxisTextStyle={styles.axis} />
+  // Line and area: fit the card for a few points, scroll sideways for many
+  const spacing = Math.max(46, (width - 56) / Math.min(points.length, 6))
+  return (
+    <LineChart
+      areaChart={type === 'area'}
+      data={points.map(p => ({ ...p, label: shorten(p.label) }))}
+      width={width - 44}
+      height={160}
+      spacing={spacing}
+      initialSpacing={12}
+      endSpacing={12}
+      yAxisLabelWidth={34}
+      noOfSections={4}
+      hideRules
+      curved
+      thickness={2}
+      color="#2563eb"
+      dataPointsColor="#2563eb"
+      dataPointsRadius={3}
+      startFillColor="#2563eb"
+      startOpacity={0.25}
+      endOpacity={0.02}
+      xAxisLabelTextStyle={styles.axis}
+      yAxisTextStyle={styles.axis}
+    />
+  )
 }
 
 function Content({ rows, width, limit }: { rows: Row[], width: number, limit: number }) {
@@ -122,13 +168,17 @@ export default function DataView({ rows }: { rows: Row[] }) {
 const styles = StyleSheet.create({
   small: { fontSize: 12, color: '#475569', marginTop: 2 },
   axis: { fontSize: 10, color: '#64748b' },
-  bar: { height: 10, borderRadius: 5, backgroundColor: '#2563eb', marginTop: 3 },
+  bar: { height: 8, borderRadius: 4, backgroundColor: '#2563eb' },
   cards: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   card: { flexGrow: 1, padding: 12, borderRadius: 12, borderWidth: 1, borderColor: '#e2e8f0', backgroundColor: '#fff' },
   big: { fontSize: 24, fontWeight: '700', color: '#0f172a' },
-  tabs: { flexDirection: 'row', gap: 16, marginBottom: 12 },
-  tab: { color: '#64748b' },
-  tabOn: { color: '#2563eb', fontWeight: '700', paddingVertical: 8 },
+  tabs: { flexDirection: 'row', gap: 8, marginBottom: 12 },
+  tab: { color: '#64748b', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 14, backgroundColor: '#f1f5f9', overflow: 'hidden' },
+  tabOn: { color: '#2563eb', fontWeight: '700', paddingVertical: 8, backgroundColor: '#eaf0ff' },
+  legendRow: { flexDirection: 'row', alignItems: 'center', marginBottom: 6 },
+  dot: { width: 10, height: 10, borderRadius: 5, marginRight: 8 },
+  value: { fontSize: 12, fontWeight: '700', color: '#0f172a', marginLeft: 8 },
+  track: { height: 8, borderRadius: 4, backgroundColor: '#eef2f7', marginTop: 3 },
   row: { flexDirection: 'row', borderBottomWidth: 1, borderColor: '#e2e8f0' },
   cell: { width: 110, padding: 6, fontSize: 12, color: '#0f172a' },
 })

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ActivityIndicator,
+  Keyboard,
   Alert,
   FlatList,
   Modal,
@@ -12,12 +13,13 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native'
-import { Bubble, GiftedChat, IMessage, disableMaintenanceNotice } from 'react-native-gifted-chat'
+import { Bubble, MessageText, GiftedChat, IMessage, disableMaintenanceNotice } from 'react-native-gifted-chat'
 import * as SecureStore from 'expo-secure-store'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { deleteSession, getHistory, getSessions, loadPipelineOptions, renameSession, sendMessage, setSelectedPipelineId } from './api'
 import type { PipelineOption, Row } from './api'
 import DataView from './DataView'
+import Markdown from './Markdown'
 
 disableMaintenanceNotice()
 
@@ -40,6 +42,12 @@ export default function ChatScreen({ session, onLogout }: { session: Profile; on
   const chat = useRef(0) // changes when the person switches chats
   const [messages, setMessages] = useState<Message[]>([])
   const [isTyping, setIsTyping] = useState(false)
+  const [keyboardOpen, setKeyboardOpen] = useState(false)
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true))
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false))
+    return () => { show.remove(); hide.remove() }
+  }, [])
   const [inputText, setInputText] = useState('')
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [sessions, setSessions] = useState<ChatSession[]>([])
@@ -271,13 +279,16 @@ export default function ChatScreen({ session, onLogout }: { session: Profile; on
             return rows?.length ? <DataView rows={rows} /> : null
           }}
           isCustomViewBottom
+          renderMessageText={props => props.position === 'left'
+            ? <Markdown text={props.currentMessage?.text ?? ''} />
+            : <MessageText {...props} />}
           renderBubble={props => (
             <Bubble {...props}
               wrapperStyle={{ left: styles.left, right: styles.right }}
               textStyle={{ left: styles.leftText, right: styles.rightText }} />
           )}
         />
-        {!messages.length && !isTyping && (
+        {!messages.length && !isTyping && !keyboardOpen && !inputText && (
           <View style={styles.empty} pointerEvents="none">
             <View style={styles.sparkleCircle}><Text style={styles.emptySparkle}>✦</Text></View>
             <Text style={styles.hero}>Ask Zeal AI anything</Text>
@@ -434,9 +445,9 @@ const styles = StyleSheet.create({
   botAvatar: { width: 32, height: 32, borderRadius: 9, backgroundColor: '#405fe0', alignItems: 'center', justifyContent: 'center' },
   botAvatarMark: { color: '#ffd46c', fontSize: 17 },
   inputArea: { backgroundColor: '#fff', paddingTop: 9, paddingBottom: 4, paddingHorizontal: 12 },
-  composerPill: { minHeight: 54, borderRadius: 28, borderWidth: 1, borderColor: '#dfe3eb', backgroundColor: '#fff', flexDirection: 'row', alignItems: 'center', paddingLeft: 16, paddingRight: 7, shadowColor: '#293753', shadowOpacity: 0.08, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
+  composerPill: { minHeight: 54, borderRadius: 28, borderWidth: 1, borderColor: '#dfe3eb', backgroundColor: '#fff', flexDirection: 'row', alignItems: 'flex-end', paddingLeft: 16, paddingRight: 7, shadowColor: '#293753', shadowOpacity: 0.08, shadowRadius: 10, shadowOffset: { width: 0, height: 3 }, elevation: 2 },
   composerField: { flex: 1, minHeight: 44, justifyContent: 'center' },
-  composerText: { flex: 1, color: '#283142', fontSize: 15, lineHeight: 20, paddingTop: 8, paddingBottom: 8, textAlignVertical: 'center' },
+  composerText: { minHeight: 40, maxHeight: 120, color: '#283142', fontSize: 15, lineHeight: 20, paddingTop: 10, paddingBottom: 10, textAlignVertical: 'top' },
   counter: { color: '#969eae', fontSize: 11, paddingHorizontal: 7 },
   sendWrap: { height: 40, width: 40, alignItems: 'center', justifyContent: 'center' },
   sendButton: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: '#405fe0' },
