@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ActivityIndicator, View } from 'react-native'
-import { restore, logout, Session } from './auth'
+import { restore, logout, onSessionExpired, Session } from './auth'
 import LoginScreen from './LoginScreen'
 import ChatScreen from './ChatScreen'
 
@@ -9,6 +9,7 @@ export default function Root() {
   const [session, setSession] = useState<Session | null | undefined>(undefined)
 
   useEffect(() => {
+    onSessionExpired(() => setSession(null))
     restore().then(setSession).catch(() => setSession(null))
   }, [])
 

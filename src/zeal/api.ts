@@ -1,34 +1,52 @@
 import * as SecureStore from 'expo-secure-store'
+import { refreshSession } from './auth'
 
-const CHAT_URL = 'http://114.143.208.204:9095/api'
+const CHAT_URL = 'http://114.143.208.204:9059/api'
 
 // Numbers stay numbers, as on the web
 const asId = (v: string) => (Number(v) > 0 ? Number(v) : v)
+
+// Sends with the saved token; on 401, refreshes once and retries
+async function authFetch(url: string, init: RequestInit & { headers: Record<string, string> }) {
+  const send = async (token: string | null) => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 60000)
+    try {
+      return await fetch(url, {
+        ...init,
+        headers: { ...init.headers, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+        signal: controller.signal,
+      })
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+  const response = await send(await SecureStore.getItemAsync('zeal.access'))
+  if (response.status !== 401) return response
+  const fresh = await refreshSession()
+  return fresh ? send(fresh) : response
+}
 
 async function request(path: string, body?: object, method = body ? 'POST' : 'GET') {
   const [token, tenant, selectedPipeline, defaultPipeline] = await Promise.all(
     ['zeal.access', 'zeal.tenant', SELECTED_PIPELINE_KEY, 'zeal.pipeline'].map(k => SecureStore.getItemAsync(k)))
   const pipeline = selectedPipeline || defaultPipeline
   if (__DEV__) console.log('[ZealChat] request', { path, method, pipelineId: pipeline ?? null, tenantPresent: Boolean(tenant), tokenPresent: Boolean(token) })
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 60000)
-
   try {
-    const response = await fetch(`${CHAT_URL}${path}`, {
+    const response = await authFetch(`${CHAT_URL}${path}`, {
       method,
       headers: {
         'Content-Type': 'application/json',
         'X-Client': 'mobile',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(tenant ? { 'X-Tenant-Id': tenant, 'Tenant-Id': tenant } : {}),
         ...(pipeline ? { 'X-Pipeline-Id': pipeline } : {}),
       },
       body: body && JSON.stringify({
+        ...(path === '/chat/send' ? { data_source: 'auto', language: 'auto' } : {}),
         ...body,
         ...(tenant ? { tenant_id: asId(tenant) } : {}),
         ...(pipeline ? { pipeline_id: asId(pipeline) } : {}),
       }),
-      signal: controller.signal,
     })
     if (__DEV__) console.log('[ZealChat] response', { path, status: response.status, ok: response.ok })
 
@@ -40,8 +58,6 @@ async function request(path: string, body?: object, method = body ? 'POST' : 'GE
   } catch (error) {
     if (__DEV__) console.warn('[ZealChat] request failed', { path, message: error instanceof Error ? error.message : 'Unknown error' })
     throw error
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -65,12 +81,11 @@ export async function loadPipelineOptions(): Promise<{
   ])
   const activeId = savedId || defaultId
   if (__DEV__) console.log('[ZealPipeline] loading options', { tenantPresent: Boolean(tenant), tokenPresent: Boolean(token), activePipelineId: activeId ?? null })
-  const response = await fetch(`${CRM_URL}/pipelines/options`, {
+  const response = await authFetch(`${CRM_URL}/pipelines/options`, {
     method: 'GET',
     headers: {
       'Content-Type': 'application/json',
       'X-Client': 'mobile',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
       ...(tenant ? { 'X-Tenant-ID': tenant, 'Tenant-Id': tenant } : {}),
       ...(activeId ? { 'X-Pipeline-Id': activeId } : {}),
     },
@@ -130,3 +145,4 @@ const id = encodeURIComponent
 export const getSessions = async (): Promise<any[]> => (await request('/chat/sessions'))?.sessions ?? []
 export const getHistory = async (sid: string): Promise<any[]> => (await request(`/chat/history/${id(sid)}`))?.messages ?? []
 export const deleteSession = (sid: string) => request(`/chat/sessions/${id(sid)}`, undefined, 'DELETE')
+export const renameSession = (sid: string, title: string) => request(`/chat/sessions/${id(sid)}`, { title }, 'PATCH')

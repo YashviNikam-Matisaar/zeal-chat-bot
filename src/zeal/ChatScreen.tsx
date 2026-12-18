@@ -15,7 +15,7 @@ import {
 import { Bubble, GiftedChat, IMessage, disableMaintenanceNotice } from 'react-native-gifted-chat'
 import * as SecureStore from 'expo-secure-store'
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
-import { deleteSession, getHistory, getSessions, loadPipelineOptions, sendMessage, setSelectedPipelineId } from './api'
+import { deleteSession, getHistory, getSessions, loadPipelineOptions, renameSession, sendMessage, setSelectedPipelineId } from './api'
 import type { PipelineOption, Row } from './api'
 import DataView from './DataView'
 
@@ -124,7 +124,7 @@ export default function ChatScreen({ session, onLogout }: { session: Profile; on
       const remoteSessions: ChatSession[] = await getSessions()
       const titledSessions = await Promise.all(remoteSessions.map(async session => ({
         ...session,
-        title: await SecureStore.getItemAsync(localTitleKey(session.session_id)) || session.title,
+        title: session.title,
       })))
       setSessions(titledSessions)
     } catch (e) {
@@ -182,7 +182,8 @@ export default function ChatScreen({ session, onLogout }: { session: Profile; on
     const title = renameText.trim()
     if (!title) return Alert.alert('Enter a chat name', 'The name cannot be empty.')
     try {
-      await SecureStore.setItemAsync(localTitleKey(renameId), title)
+      await renameSession(renameId, title)
+      await SecureStore.deleteItemAsync(localTitleKey(renameId))
       setSessions(list => list.map(session => session.session_id === renameId ? { ...session, title } : session))
       setRenameId(null)
     } catch (e) {

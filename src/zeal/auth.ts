@@ -83,6 +83,43 @@ async function post(path: string, body: object, token?: string) {
   }
 }
 
+let expired = () => {}
+export const onSessionExpired = (listener: () => void) => { expired = listener }
+
+let refreshing: Promise<string | null> | null = null
+
+// One refresh at a time; same request as the main app. null = the person must log in again.
+export function refreshSession() {
+  refreshing ??= doRefresh().finally(() => { refreshing = null })
+  return refreshing
+}
+
+async function doRefresh(): Promise<string | null> {
+  const [accessToken, refreshToken] = await Promise.all(
+    ['zeal.access', 'zeal.refresh'].map(k => SecureStore.getItemAsync(k)))
+
+  if (refreshToken) {
+    // A network failure throws here, so a weak signal doesn't log anyone out
+    const response = await post('/Auth/refresh-token', {
+      refreshToken, RefreshToken: refreshToken, accessToken, AccessToken: accessToken,
+    }, accessToken ?? undefined)
+    const body: any = await response.json().catch(() => null)
+    const data = body?.data ?? body
+    const next: string | undefined = data?.accessToken ?? data?.token
+    if (response.ok && next) {
+      await SecureStore.setItemAsync('zeal.access', next)
+      await SecureStore.setItemAsync('zeal.refresh', data.refreshToken ?? refreshToken)
+      return next
+    }
+    if (![400, 401, 403].includes(response.status) && !response.ok)
+      throw new Error('Could not renew your login. Please try again.')
+  }
+
+  await clear()
+  expired()
+  return null
+}
+
 const revoke = (refreshToken: string, accessToken: string) =>
   post('/Auth/logout', { refreshToken, RefreshToken: refreshToken }, accessToken).catch(() => {})
 
@@ -126,6 +163,9 @@ export async function restore(): Promise<Session | null> {
 }
 
 export async function logout(session: Session) {
+  // Read the latest tokens: they may have been refreshed since login
+  const [access, refresh] = await Promise.all(
+    ['zeal.access', 'zeal.refresh'].map(k => SecureStore.getItemAsync(k)))
   await clear()
-  void revoke(session.refreshToken, session.accessToken)
+  void revoke(refresh ?? session.refreshToken, access ?? session.accessToken)
 }
